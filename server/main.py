@@ -16,6 +16,7 @@ import json
 import os
 import socket
 import sys
+import time
 from pathlib import Path
 from secrets import compare_digest
 from typing import Any
@@ -92,6 +93,29 @@ def authorised(supplied: str | None) -> bool:
     return bool(supplied) and compare_digest(str(supplied), CONFIG["pin"])
 
 
+# A six-digit PIN falls to a script in minutes if guesses are free, and a correct
+# guess hands over the mouse and keyboard.
+MAX_PIN_FAILURES = 10
+LOCKOUT_SECONDS = 300.0
+_failures: dict[str, list[float]] = {}
+
+
+def pair(client: str, supplied: str | None) -> bool:
+    """Check a PIN, refusing a client that has guessed wrong too often lately.
+
+    While locked out even the right PIN is refused, otherwise the guessing could
+    simply carry on until it hit.
+    """
+    now = time.monotonic()
+    recent = [t for t in _failures.get(client, []) if now - t < LOCKOUT_SECONDS]
+    ok = len(recent) < MAX_PIN_FAILURES and authorised(supplied)
+    if ok:
+        _failures.pop(client, None)
+    elif len(recent) < MAX_PIN_FAILURES:
+        _failures[client] = recent + [now]
+    return ok
+
+
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {"ok": True, "backend": type(BACKEND).__name__}
@@ -132,7 +156,8 @@ def handle_message(message: dict[str, Any]) -> dict[str, Any] | None:
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket) -> None:
     await ws.accept()
-    if not authorised(ws.query_params.get("k")):
+    client = ws.client.host if ws.client else "?"
+    if not pair(client, ws.query_params.get("k")):
         # Accept first, then close with a policy-violation code: rejecting during
         # the handshake instead only reaches the browser as a generic failed
         # connection, so the page could not tell "wrong PIN" from "PC asleep"

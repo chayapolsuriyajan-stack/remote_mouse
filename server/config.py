@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import os
-import random
+import secrets
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +65,6 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         config["pin"] = os.environ["REMOTE_MOUSE_PIN"]
 
     if not str(config.get("pin", "")).strip():
-        config["pin"] = f"{random.randrange(0, 1_000_000):06d}"
+        config["pin"] = f"{secrets.randbelow(1_000_000):06d}"
     config["pin"] = str(config["pin"]).strip()
     return config
